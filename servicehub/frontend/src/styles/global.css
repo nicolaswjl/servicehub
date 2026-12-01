@@ -1,0 +1,25 @@
+:root {
+  --bg: #f6f7f9;
+  --text: #1c2430;
+  --ok: #1a7f4b;
+  --erro: #b3261e;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.container {
+  max-width: 560px;
+  margin: 15vh auto;
+  padding: 0 16px;
+  text-align: center;
+}
+
+.ok { color: var(--ok); }
+.erro { color: var(--erro); }

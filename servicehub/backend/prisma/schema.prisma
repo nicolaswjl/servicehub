@@ -1,0 +1,435 @@
+// Schema (Etapa 10). As demais tabelas entram nas próximas etapas.
+// Prisma lê este arquivo e gera o cliente JavaScript e as migrations.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  PROFESSIONAL
+  CLIENT
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+// Cada empresa é um "inquilino" (tenant): todos os dados de negócio apontam para uma Company.
+model Company {
+  id                      String   @id @default(uuid())
+  name                    String
+  slug                    String   @unique
+  timezone                String   @default("America/Sao_Paulo")
+  // Antecedência mínima (em horas) para o CLIENTE cancelar ou remarcar.
+  cancellationHoursBefore Int      @default(2)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  users         User[]
+  sessions      Session[]
+  auditLogs     AuditLog[]
+  clients       Client[]
+  professionals Professional[]
+
+  serviceCategories    ServiceCategory[]
+  services             Service[]
+  professionalServices ProfessionalService[]
+
+  workingHours       WorkingHours[]
+  blockedTimes       BlockedTime[]
+  appointments       Appointment[]
+  appointmentHistory AppointmentHistory[]
+
+  payments       Payment[]
+  paymentEntries PaymentEntry[]
+  expenses       Expense[]
+
+  notifications Notification[]
+}
+
+model User {
+  id           String   @id @default(uuid())
+  companyId    String
+  name         String
+  email        String
+  passwordHash String
+  role         Role     @default(CLIENT)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  company            Company              @relation(fields: [companyId], references: [id])
+  sessions           Session[]
+  auditLogs          AuditLog[]
+  client             Client?
+  professional       Professional?
+  appointmentHistory AppointmentHistory[]
+  paymentEntries     PaymentEntry[]
+  expenses           Expense[]
+  notifications      Notification[]
+
+  // O mesmo e-mail pode existir em empresas diferentes, mas não duas vezes na mesma.
+  @@unique([companyId, email])
+  @@index([companyId])
+}
+
+// Uma sessão = um refresh token. Guardamos só o HASH do token (nunca o token em si).
+model Session {
+  id        String    @id @default(uuid())
+  companyId String
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  company Company @relation(fields: [companyId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+// Registro de auditoria (serviço-base; as telas e consultas completas entram na Etapa 10).
+model AuditLog {
+  id        String   @id @default(uuid())
+  companyId String
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id])
+  actor   User?   @relation(fields: [actorId], references: [id])
+
+  @@index([companyId, createdAt])
+  @@index([companyId, entity, entityId])
+}
+
+// Cliente da empresa. Pode existir SEM conta de acesso (cadastrado pelo administrador)
+// ou COM conta (userId preenchido, quando o cliente se cadastra sozinho).
+model Client {
+  id        String   @id @default(uuid())
+  companyId String
+  userId    String?  @unique
+  name      String
+  email     String?
+  phone     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company      Company       @relation(fields: [companyId], references: [id])
+  user         User?         @relation(fields: [userId], references: [id])
+  appointments Appointment[]
+  payments     Payment[]
+
+  // Em PostgreSQL, vários NULL são permitidos: clientes sem e-mail não colidem entre si.
+  @@unique([companyId, email])
+  @@index([companyId, name])
+  @@index([companyId, active])
+}
+
+// Profissional da empresa. Sempre tem uma conta de acesso (User com perfil PROFESSIONAL).
+// Nome e e-mail ficam no User; aqui ficam os dados específicos de profissional.
+model Professional {
+  id        String   @id @default(uuid())
+  companyId String
+  userId    String   @unique
+  specialty String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  services     ProfessionalService[]
+  workingHours WorkingHours[]
+  blockedTimes BlockedTime[]
+  appointments Appointment[]
+
+  @@index([companyId, active])
+}
+
+// Categoria de serviços (ex.: "Cabelo", "Fisioterapia").
+model ServiceCategory {
+  id        String   @id @default(uuid())
+  companyId String
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company  Company   @relation(fields: [companyId], references: [id])
+  services Service[]
+
+  @@unique([companyId, name])
+}
+
+// Serviço oferecido pela empresa.
+// O preço usa Decimal(12,2): nunca usamos float para dinheiro (0.1 + 0.2 != 0.3 em float).
+model Service {
+  id              String   @id @default(uuid())
+  companyId       String
+  categoryId      String?
+  name            String
+  description     String?
+  price           Decimal  @db.Decimal(12, 2)
+  durationMinutes Int
+  imageUrl        String?
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company       Company               @relation(fields: [companyId], references: [id])
+  category      ServiceCategory?      @relation(fields: [categoryId], references: [id])
+  professionals ProfessionalService[]
+  appointments  Appointment[]
+
+  @@unique([companyId, name])
+  @@index([companyId, active])
+  @@index([companyId, categoryId])
+}
+
+// Tabela de ligação (muitos-para-muitos): quais profissionais executam quais serviços.
+model ProfessionalService {
+  professionalId String
+  serviceId      String
+  companyId      String
+  createdAt      DateTime @default(now())
+
+  company      Company      @relation(fields: [companyId], references: [id])
+  professional Professional @relation(fields: [professionalId], references: [id])
+  service      Service      @relation(fields: [serviceId], references: [id])
+
+  @@id([professionalId, serviceId])
+  @@index([serviceId])
+  @@index([companyId])
+}
+
+// Expediente semanal do profissional. Um registro por dia da semana.
+// weekday: 0 = domingo ... 6 = sábado.
+// Os horários são guardados em MINUTOS desde 00:00 no fuso da empresa (ex.: 09:00 = 540).
+model WorkingHours {
+  id               String   @id @default(uuid())
+  companyId        String
+  professionalId   String
+  weekday          Int
+  startMinute      Int
+  endMinute        Int
+  breakStartMinute Int?
+  breakEndMinute   Int?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  company      Company      @relation(fields: [companyId], references: [id])
+  professional Professional @relation(fields: [professionalId], references: [id])
+
+  @@unique([professionalId, weekday])
+  @@index([companyId])
+}
+
+// Período em que o profissional NÃO atende (folga, férias, consulta médica...).
+model BlockedTime {
+  id             String   @id @default(uuid())
+  companyId      String
+  professionalId String
+  startsAt       DateTime
+  endsAt         DateTime
+  reason         String?
+  createdAt      DateTime @default(now())
+
+  company      Company      @relation(fields: [companyId], references: [id])
+  professional Professional @relation(fields: [professionalId], references: [id])
+
+  @@index([professionalId, startsAt])
+  @@index([companyId])
+}
+
+// Agendamento. As datas são guardadas em UTC; o fuso da empresa só é usado para
+// interpretar o expediente. O preço e a duração são uma "foto" do momento da reserva:
+// mudar o serviço depois não altera agendamentos já feitos.
+//
+// ATENÇÃO: existe uma restrição de exclusão no PostgreSQL (appointment_no_overlap) que
+// o Prisma não consegue descrever aqui. Ela é criada à mão na migration. Veja o README
+// e prisma/manual/appointment_no_overlap.sql.
+model Appointment {
+  id              String            @id @default(uuid())
+  companyId       String
+  clientId        String
+  professionalId  String
+  serviceId       String
+  startsAt        DateTime
+  endsAt          DateTime
+  status          AppointmentStatus @default(SCHEDULED)
+  price           Decimal           @db.Decimal(12, 2)
+  durationMinutes Int
+  notes           String?
+  cancelReason    String?
+  // Atendimento (Etapa 7): horários REAIS de início e fim, e observações internas do profissional
+  // (não aparecem para o cliente).
+  startedAt         DateTime?
+  completedAt       DateTime?
+  professionalNotes String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  company      Company              @relation(fields: [companyId], references: [id])
+  client       Client               @relation(fields: [clientId], references: [id])
+  professional Professional         @relation(fields: [professionalId], references: [id])
+  service      Service              @relation(fields: [serviceId], references: [id])
+  history      AppointmentHistory[]
+  payment      Payment?
+
+  @@index([professionalId, startsAt])
+  @@index([companyId, startsAt])
+  @@index([clientId, startsAt])
+}
+
+// Histórico de alterações de cada agendamento (somente inserção).
+model AppointmentHistory {
+  id            String             @id @default(uuid())
+  companyId     String
+  appointmentId String
+  action        String
+  fromStatus    AppointmentStatus?
+  toStatus      AppointmentStatus
+  actorId       String
+  note          String?
+  details       Json?
+  createdAt     DateTime           @default(now())
+
+  company     Company     @relation(fields: [companyId], references: [id])
+  appointment Appointment @relation(fields: [appointmentId], references: [id])
+  actor       User        @relation(fields: [actorId], references: [id])
+
+  @@index([appointmentId, createdAt])
+}
+
+enum PaymentStatus {
+  PENDING
+  PARTIAL
+  PAID
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  PIX
+  CREDIT_CARD
+  DEBIT_CARD
+  BANK_TRANSFER
+  OTHER
+}
+
+enum PaymentEntryType {
+  RECEIPT
+  REFUND
+}
+
+// Cobrança de UM atendimento concluído (no máximo uma por agendamento).
+// amountDue é a "foto" do preço no momento da conclusão. paidAmount e status são
+// recalculados a partir dos lançamentos (PaymentEntry), sempre dentro de uma transação.
+model Payment {
+  id            String        @id @default(uuid())
+  companyId     String
+  appointmentId String        @unique
+  clientId      String
+  amountDue     Decimal       @db.Decimal(12, 2)
+  paidAmount    Decimal       @default(0) @db.Decimal(12, 2)
+  status        PaymentStatus @default(PENDING)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  company     Company        @relation(fields: [companyId], references: [id])
+  appointment Appointment    @relation(fields: [appointmentId], references: [id])
+  client      Client         @relation(fields: [clientId], references: [id])
+  entries     PaymentEntry[]
+
+  @@index([companyId, status])
+  @@index([clientId])
+}
+
+// Lançamento financeiro: um recebimento ou um estorno. É só de INSERÇÃO: nunca se edita nem
+// se apaga um lançamento. Um erro é corrigido com outro lançamento (ex.: estorno).
+model PaymentEntry {
+  id               String           @id @default(uuid())
+  companyId        String
+  paymentId        String
+  type             PaymentEntryType
+  amount           Decimal          @db.Decimal(12, 2)
+  method           PaymentMethod
+  occurredAt       DateTime
+  note             String?
+  // Chave enviada pelo cliente da API para que repetir a mesma requisição não duplique o lançamento.
+  idempotencyKey   String?
+  // Reservado para a futura integração com gateways de pagamento.
+  gatewayReference String?
+  createdById      String
+  createdAt        DateTime         @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id])
+  payment   Payment @relation(fields: [paymentId], references: [id])
+  createdBy User    @relation(fields: [createdById], references: [id])
+
+  // Em PostgreSQL, vários NULL são permitidos: só vale quando a chave é informada.
+  @@unique([companyId, idempotencyKey])
+  @@index([companyId, occurredAt])
+  @@index([paymentId])
+}
+
+// Despesa da empresa. Não é apagada: "anular" marca voidedAt e a despesa sai dos totais,
+// mas continua no histórico.
+model Expense {
+  id          String         @id @default(uuid())
+  companyId   String
+  description String
+  category    String
+  amount      Decimal        @db.Decimal(12, 2)
+  incurredAt  DateTime
+  method      PaymentMethod?
+  note        String?
+  voidedAt    DateTime?
+  voidReason  String?
+  createdById String
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  company   Company @relation(fields: [companyId], references: [id])
+  createdBy User    @relation(fields: [createdById], references: [id])
+
+  @@index([companyId, incurredAt])
+}
+
+// ---------- Etapa 10: notificações ----------
+// Avisos dentro do sistema (sino do painel). Cada notificação pertence a UM usuário.
+model Notification {
+  id            String    @id @default(uuid())
+  companyId     String
+  userId        String
+  type          String // ex.: APPOINTMENT_CONFIRMED, PAYMENT_RECEIPT
+  title         String
+  message       String
+  appointmentId String? // atalho para abrir o agendamento relacionado (sem chave estrangeira de propósito)
+  readAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  company Company @relation(fields: [companyId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@index([userId, readAt, createdAt])
+  @@index([companyId])
+}
