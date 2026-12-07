@@ -5,6 +5,10 @@ export const list = asyncHandler(async (req, res) => {
   res.json(await professionalService.list(req.user, req.query));
 });
 
+export const listSpecialties = asyncHandler(async (req, res) => {
+  res.json(await professionalService.listSpecialties(req.user));
+});
+
 export const getById = asyncHandler(async (req, res) => {
   res.json({ professional: await professionalService.getById(req.user, req.params.id) });
 });

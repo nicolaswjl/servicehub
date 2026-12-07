@@ -1,6 +1,8 @@
 import { prisma } from '../config/prisma.js';
 import { AppError } from '../utils/AppError.js';
 import { resolvePeriod } from '../utils/period.js';
+import { addDays, getZonedParts, toDateString, zonedTimeToUtc } from '../utils/timezone.js';
+import { buildProfessionalMetrics } from '../utils/professionalMetrics.js';
 
 const MAX_DURATION_SAMPLES = 5000;
 
@@ -84,4 +86,41 @@ export async function myIndicators(actor, query) {
   const mine = await prisma.professional.findFirst({ where: { userId: actor.id, companyId: actor.companyId }, select: { id: true } });
   if (!mine) throw new AppError(404, 'Cadastro de profissional não encontrado');
   return professionalIndicators(actor, mine.id, query);
+}
+
+// Resumo de TODOS os profissionais da empresa numa só consulta (para os cards da tela de profissionais).
+// Período pelo horário MARCADO (startsAt); "hoje" é o dia de hoje no fuso da empresa.
+export async function professionalsSummary(actor, { from, to }) {
+  const { from: periodFrom, to: periodTo } = resolvePeriod({ from, to });
+  const companyId = actor.companyId;
+
+  const [company, professionals] = await Promise.all([
+    prisma.company.findUnique({ where: { id: companyId }, select: { timezone: true } }),
+    prisma.professional.findMany({ where: { companyId }, select: { id: true } }),
+  ]);
+  const tz = company.timezone;
+  const today = toDateString(getZonedParts(new Date(), tz));
+  const dayStart = zonedTimeToUtc(today, 0, tz);
+  const dayEnd = zonedTimeToUtc(addDays(today, 1), 0, tz);
+
+  const where = { companyId, startsAt: { gte: periodFrom, lt: periodTo } };
+  const [statusGroups, valueGroups, todayGroups] = await Promise.all([
+    prisma.appointment.groupBy({ by: ['professionalId', 'status'], where, _count: { _all: true } }),
+    prisma.appointment.groupBy({ by: ['professionalId'], where: { ...where, status: 'COMPLETED' }, _sum: { price: true } }),
+    prisma.appointment.groupBy({
+      by: ['professionalId', 'status'],
+      where: { companyId, startsAt: { gte: dayStart, lt: dayEnd } },
+      _count: { _all: true },
+    }),
+  ]);
+
+  return {
+    period: { from: periodFrom.toISOString(), to: periodTo.toISOString(), timezone: tz },
+    data: buildProfessionalMetrics({
+      professionalIds: professionals.map((p) => p.id),
+      statusRows: statusGroups.map((g) => ({ professionalId: g.professionalId, status: g.status, count: g._count._all })),
+      valueRows: valueGroups.map((g) => ({ professionalId: g.professionalId, value: g._sum.price ?? 0 })),
+      todayRows: todayGroups.map((g) => ({ professionalId: g.professionalId, status: g.status, count: g._count._all })),
+    }),
+  };
 }

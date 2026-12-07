@@ -31,6 +31,18 @@ export const listEntries = asyncHandler(async (req, res) => {
   res.json(await financeService.listEntries(req.user, req.query));
 });
 
+export const timeseries = asyncHandler(async (req, res) => {
+  res.json(await financeService.timeseries(req.user, req.query));
+});
+
+export const movements = asyncHandler(async (req, res) => {
+  res.json(await financeService.movements(req.user, req.query));
+});
+
+export const categories = asyncHandler(async (req, res) => {
+  res.json(await financeService.categories(req.user));
+});
+
 // ----- Despesas -----
 export const listExpenses = asyncHandler(async (req, res) => {
   res.json(await expenseService.list(req.user, req.query));

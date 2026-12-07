@@ -5,6 +5,10 @@ export const list = asyncHandler(async (req, res) => {
   res.json(await clientService.list(req.user.companyId, req.query));
 });
 
+export const summary = asyncHandler(async (req, res) => {
+  res.json(await clientService.summary(req.user.companyId, req.query));
+});
+
 export const getById = asyncHandler(async (req, res) => {
   res.json({ client: await clientService.getById(req.user.companyId, req.params.id) });
 });

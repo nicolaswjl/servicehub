@@ -1,7 +1,9 @@
 # ServiceHub
 
 Plataforma de gestão de serviços (clientes, profissionais, agendamentos, pagamentos e relatórios), multiempresa.
-Projeto em desenvolvimento por etapas. **Etapa atual: 10 (notificações e auditoria).** Documentação de cada etapa em `documentacao/`.
+Projeto em desenvolvimento por etapas. **Etapa atual: 12 (nova interface: agenda, clientes, profissionais e financeiro).** Documentação de cada etapa em `documentacao/`.
+
+> Executando no Windows 11 (PowerShell)? Leia o **`GUIA-WINDOWS.md`**. Os problemas encontrados e corrigidos na revisão estão em **`RELATORIO-REVISAO.md`**, e o que mudou na etapa 12 está em **`RELATORIO-ETAPA-12.md`**.
 
 ## Banco separado para testes (opcional, recomendado)
 Os testes só apagam empresas com slug `test-...`, mas o ideal é não misturar com seus dados.
@@ -30,7 +32,8 @@ docker compose ps          # deve mostrar "healthy"
 # 3. Backend
 cd backend
 npm install
-npx prisma migrate dev --name init   # cria as tabelas e gera o cliente Prisma
+npx prisma generate
+npx prisma migrate deploy            # aplica as migrations que já estão em prisma/migrations (NÃO cria migration nova)
 npm run dev
 
 # 4. Frontend (em outro terminal)
@@ -39,9 +42,11 @@ npm install
 npm run dev
 ```
 
-Acesse http://localhost:5173. A página deve mostrar "API e banco de dados conectados".
+Acesse http://localhost:5173. Na primeira vez, clique em **Cadastre-se → Cadastrar empresa** para criar sua empresa e o primeiro administrador.
 
-## Migration dos agendamentos (passo manual, uma única vez)
+## Migration dos agendamentos
+
+> **Já incluída** em `prisma/migrations/20261202001024_appointment_no_overlap/` (mesmo SQL de `prisma/manual/`). `migrate deploy` aplica sozinha; **não repita o passo manual abaixo** (ele fica só como explicação histórica).
 
 A tabela `Appointment` precisa de uma restrição de exclusão do PostgreSQL que o Prisma não consegue gerar sozinho. Ela impede, dentro do próprio banco, dois agendamentos sobrepostos para o mesmo profissional.
 

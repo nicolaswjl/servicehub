@@ -32,6 +32,10 @@ router.get('/me/services', authorize('PROFESSIONAL'), serviceController.listForM
 // Indicadores individuais do profissional logado.
 router.get('/me/indicators', authorize('PROFESSIONAL'), validate({ query: indicatorQuerySchema }), indicatorController.forMe);
 
+// Resumo de todos os profissionais (cards da tela) e especialidades (filtro). Antes de "/:id".
+router.get('/summary', authorize('ADMIN'), validate({ query: indicatorQuerySchema }), indicatorController.summary);
+router.get('/specialties', controller.listSpecialties);
+
 // Qualquer usuário logado consulta profissionais da própria empresa
 // (o cliente precisa deles para agendar). O serviço decide o que cada perfil enxerga.
 router.get('/', validate({ query: listProfessionalsQuerySchema }), controller.list);

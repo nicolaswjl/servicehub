@@ -1,4 +1,7 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
+import { AppError } from '../utils/AppError.js';
+import { buildSeries, listBuckets, mergeMovements } from '../utils/series.js';
 import { fromCents, toCents } from '../utils/money.js';
 import { resolvePeriod } from '../utils/period.js';
 
@@ -108,4 +111,136 @@ export async function listEntries(actor, query) {
     pageSize: query.pageSize,
     total,
   };
+}
+
+// Série para os gráficos: por dia ou por mês, no fuso da empresa, com zeros nos períodos sem movimento.
+// Regime de caixa (igual ao resumo): recebimentos/estornos pela data do lançamento; despesas pela data da despesa.
+export async function timeseries(actor, query) {
+  const { from, to } = resolvePeriod(query);
+  const companyId = actor.companyId;
+  const company = await prisma.company.findUnique({ where: { id: companyId }, select: { timezone: true } });
+  const tz = company.timezone;
+  // A unidade vem de uma lista fixa (nunca do texto do usuário), por isso pode entrar direto no SQL.
+  const unit = query.granularity === 'month' ? Prisma.sql`'month'` : Prisma.sql`'day'`;
+
+  const [entryRows, expenseRows] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT to_char(date_trunc(${unit}, ("occurredAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz}), 'YYYY-MM-DD') AS bucket,
+             COALESCE(SUM(amount) FILTER (WHERE type = 'RECEIPT'), 0)::text AS received,
+             COALESCE(SUM(amount) FILTER (WHERE type = 'REFUND'), 0)::text AS refunded
+      FROM "PaymentEntry"
+      WHERE "companyId" = ${companyId} AND "occurredAt" >= ${from} AND "occurredAt" < ${to}
+      GROUP BY 1 ORDER BY 1`,
+    prisma.$queryRaw`
+      SELECT to_char(date_trunc(${unit}, ("incurredAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz}), 'YYYY-MM-DD') AS bucket,
+             COALESCE(SUM(amount), 0)::text AS total
+      FROM "Expense"
+      WHERE "companyId" = ${companyId} AND "voidedAt" IS NULL AND "incurredAt" >= ${from} AND "incurredAt" < ${to}
+      GROUP BY 1 ORDER BY 1`,
+  ]);
+
+  const buckets = listBuckets(from, to, tz, query.granularity);
+  return {
+    period: { from: from.toISOString(), to: to.toISOString(), timezone: tz },
+    granularity: query.granularity,
+    points: buildSeries({ buckets, entryRows, expenseRows }),
+  };
+}
+
+const MAX_MOVEMENTS_WINDOW = 5000;
+
+// Histórico único: recebimentos, estornos e despesas juntos, do mais recente ao mais antigo (ou o contrário).
+// Cada fonte traz no máximo (página x tamanho) linhas; juntamos, ordenamos e recortamos a página.
+export async function movements(actor, query) {
+  const { page, pageSize, kind, order } = query;
+  const window = page * pageSize;
+  if (window > MAX_MOVEMENTS_WINDOW) throw new AppError(400, 'Página muito distante. Use um período menor.');
+
+  const companyId = actor.companyId;
+  const entryWhere = { companyId };
+  const expenseWhere = { companyId, voidedAt: null };
+  if (query.from || query.to) {
+    entryWhere.occurredAt = { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lt: query.to } : {}) };
+    expenseWhere.incurredAt = { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lt: query.to } : {}) };
+  }
+  if (kind === 'receipts') entryWhere.type = 'RECEIPT';
+  if (kind === 'refunds') entryWhere.type = 'REFUND';
+  const withEntries = kind !== 'expenses';
+  const withExpenses = kind === 'all' || kind === 'expenses';
+
+  const [entryCount, entryRows, expenseCount, expenseRows] = await Promise.all([
+    withEntries ? prisma.paymentEntry.count({ where: entryWhere }) : 0,
+    withEntries
+      ? prisma.paymentEntry.findMany({
+          where: entryWhere,
+          select: {
+            id: true,
+            type: true,
+            amount: true,
+            method: true,
+            occurredAt: true,
+            note: true,
+            paymentId: true,
+            payment: { select: { appointment: { select: { service: { select: { name: true } }, client: { select: { name: true } } } } } },
+          },
+          orderBy: [{ occurredAt: order }, { id: 'asc' }],
+          take: window,
+        })
+      : [],
+    withExpenses ? prisma.expense.count({ where: expenseWhere }) : 0,
+    withExpenses
+      ? prisma.expense.findMany({
+          where: expenseWhere,
+          select: { id: true, description: true, category: true, amount: true, method: true, incurredAt: true, note: true },
+          orderBy: [{ incurredAt: order }, { id: 'asc' }],
+          take: window,
+        })
+      : [],
+  ]);
+
+  const entries = entryRows.map((e) => {
+    const appointment = e.payment?.appointment;
+    return {
+      id: `entry-${e.id}`,
+      kind: e.type, // RECEIPT | REFUND
+      direction: e.type === 'RECEIPT' ? 'IN' : 'OUT',
+      date: e.occurredAt,
+      description: [appointment?.service?.name, appointment?.client?.name].filter(Boolean).join(' — ') || 'Pagamento',
+      category: null,
+      method: e.method,
+      amount: e.amount.toFixed(2),
+      note: e.note,
+      paymentId: e.paymentId,
+    };
+  });
+  const expenses = expenseRows.map((x) => ({
+    id: `expense-${x.id}`,
+    kind: 'EXPENSE',
+    direction: 'OUT',
+    date: x.incurredAt,
+    description: x.description,
+    category: x.category,
+    method: x.method,
+    amount: x.amount.toFixed(2),
+    note: x.note,
+    paymentId: null,
+  }));
+
+  return {
+    data: mergeMovements(entries, expenses, { order, page, pageSize }),
+    page,
+    pageSize,
+    total: entryCount + expenseCount,
+  };
+}
+
+// Categorias de despesa já usadas (mais usadas primeiro). Serve de sugestão no cadastro de despesas.
+export async function categories(actor) {
+  const rows = await prisma.expense.groupBy({
+    by: ['category'],
+    where: { companyId: actor.companyId, voidedAt: null },
+    _count: { _all: true },
+    orderBy: { _count: { category: 'desc' } },
+  });
+  return { data: rows.map((r) => ({ category: r.category, count: r._count._all })) };
 }

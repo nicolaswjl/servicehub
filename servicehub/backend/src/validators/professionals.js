@@ -26,4 +26,5 @@ export const listProfessionalsQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(100).optional(),
   active: z.enum(['true', 'false']).optional(),
+  specialty: z.string().trim().max(100).optional(), // igual (sem diferenciar maiúsculas) à especialidade
 });

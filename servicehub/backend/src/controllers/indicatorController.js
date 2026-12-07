@@ -8,3 +8,7 @@ export const forProfessional = asyncHandler(async (req, res) => {
 export const forMe = asyncHandler(async (req, res) => {
   res.json(await indicatorService.myIndicators(req.user, req.query));
 });
+
+export const summary = asyncHandler(async (req, res) => {
+  res.json(await indicatorService.professionalsSummary(req.user, req.query));
+});

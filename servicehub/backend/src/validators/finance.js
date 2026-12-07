@@ -98,3 +98,24 @@ export const listExpensesQuerySchema = z
     order: z.enum(['asc', 'desc']).default('desc'),
   })
   .refine((q) => !q.from || !q.to || q.from < q.to, { message: '"from" deve ser anterior a "to"', path: ['to'] });
+
+// ----- Gráficos e histórico unificado -----
+export const timeseriesQuerySchema = z
+  .object({
+    from: isoDateTime.optional(),
+    to: isoDateTime.optional(),
+    granularity: z.enum(['day', 'month']).default('day'),
+  })
+  .refine((q) => !q.from || !q.to || q.from < q.to, { message: '"from" deve ser anterior a "to"', path: ['to'] });
+
+// kind: all = tudo; receipts = recebimentos; refunds = estornos; expenses = despesas (não anuladas).
+export const movementsQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(20),
+    from: isoDateTime.optional(),
+    to: isoDateTime.optional(),
+    kind: z.enum(['all', 'receipts', 'refunds', 'expenses']).default('all'),
+    order: z.enum(['asc', 'desc']).default('desc'),
+  })
+  .refine((q) => !q.from || !q.to || q.from < q.to, { message: '"from" deve ser anterior a "to"', path: ['to'] });

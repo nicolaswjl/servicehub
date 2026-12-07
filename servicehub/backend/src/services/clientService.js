@@ -1,5 +1,6 @@
 import { prisma } from '../config/prisma.js';
 import { AppError } from '../utils/AppError.js';
+import { resolvePeriod } from '../utils/period.js';
 import { ensureProfile } from './profileService.js';
 import * as audit from './auditService.js';
 
@@ -16,9 +17,13 @@ const clientSelect = {
 };
 
 // Toda consulta recebe companyId (vindo do token) no "where".
-export async function list(companyId, { page, pageSize, search, active }) {
+// Cada cliente da página volta com números de atendimento (calculados no banco, só para os ids da página):
+//  appointmentsCount = todos os agendamentos; completedCount = concluídos;
+//  lastAppointmentAt = último agendamento que já passou (não cancelado); nextAppointmentAt = próximo ainda ativo.
+export async function list(companyId, { page, pageSize, search, active, hasAppointments }) {
   const where = { companyId };
   if (active) where.active = active === 'true';
+  if (hasAppointments) where.appointments = hasAppointments === 'true' ? { some: {} } : { none: {} };
   if (search) {
     where.OR = [
       { name: { contains: search, mode: 'insensitive' } },
@@ -27,7 +32,7 @@ export async function list(companyId, { page, pageSize, search, active }) {
     ];
   }
 
-  const [total, data] = await prisma.$transaction([
+  const [total, rows] = await prisma.$transaction([
     prisma.client.count({ where }),
     prisma.client.findMany({
       where,
@@ -37,7 +42,60 @@ export async function list(companyId, { page, pageSize, search, active }) {
       take: pageSize,
     }),
   ]);
+
+  const ids = rows.map((c) => c.id);
+  const now = new Date();
+  const base = { companyId, clientId: { in: ids } };
+  const [all, completed, last, next] = ids.length === 0
+    ? [[], [], [], []]
+    : await Promise.all([
+        prisma.appointment.groupBy({ by: ['clientId'], where: base, _count: { _all: true } }),
+        prisma.appointment.groupBy({ by: ['clientId'], where: { ...base, status: 'COMPLETED' }, _count: { _all: true } }),
+        prisma.appointment.groupBy({ by: ['clientId'], where: { ...base, startsAt: { lte: now }, status: { not: 'CANCELLED' } }, _max: { startsAt: true } }),
+        prisma.appointment.groupBy({ by: ['clientId'], where: { ...base, startsAt: { gt: now }, status: { in: ['SCHEDULED', 'CONFIRMED'] } }, _min: { startsAt: true } }),
+      ]);
+
+  const countOf = (groups) => new Map(groups.map((g) => [g.clientId, g._count._all]));
+  const allBy = countOf(all);
+  const completedBy = countOf(completed);
+  const lastBy = new Map(last.map((g) => [g.clientId, g._max.startsAt]));
+  const nextBy = new Map(next.map((g) => [g.clientId, g._min.startsAt]));
+
+  const data = rows.map((c) => ({
+    ...c,
+    appointmentsCount: allBy.get(c.id) ?? 0,
+    completedCount: completedBy.get(c.id) ?? 0,
+    lastAppointmentAt: lastBy.get(c.id) ?? null,
+    nextAppointmentAt: nextBy.get(c.id) ?? null,
+  }));
   return { data, page, pageSize, total };
+}
+
+// Indicadores do topo da tela de clientes.
+//  total/active/inactive: cadastro atual; newClients: cadastrados no período;
+//  withAppointments: já tiveram ao menos um agendamento; attendedInPeriod: clientes com agendamento (não cancelado) no período.
+export async function summary(companyId, { from, to }) {
+  const { from: periodFrom, to: periodTo } = resolvePeriod({ from, to });
+  const [total, active, newClients, withAppointments, inPeriod] = await Promise.all([
+    prisma.client.count({ where: { companyId } }),
+    prisma.client.count({ where: { companyId, active: true } }),
+    prisma.client.count({ where: { companyId, createdAt: { gte: periodFrom, lt: periodTo } } }),
+    prisma.client.count({ where: { companyId, appointments: { some: {} } } }),
+    prisma.appointment.groupBy({
+      by: ['clientId'],
+      where: { companyId, startsAt: { gte: periodFrom, lt: periodTo }, status: { not: 'CANCELLED' } },
+    }),
+  ]);
+  return {
+    period: { from: periodFrom.toISOString(), to: periodTo.toISOString() },
+    total,
+    active,
+    inactive: total - active,
+    newClients,
+    withAppointments,
+    withoutAppointments: total - withAppointments,
+    attendedInPeriod: inPeriod.length,
+  };
 }
 
 export async function getById(companyId, id) {

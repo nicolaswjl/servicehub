@@ -9,6 +9,7 @@ import {
   updateClientSchema,
   updateMyClientSchema,
   listClientsQuerySchema,
+  clientSummaryQuerySchema,
 } from '../validators/clients.js';
 
 const router = Router();
@@ -22,6 +23,7 @@ router.patch('/me', authorize('CLIENT'), validate({ body: updateMyClientSchema }
 
 // Gestão de clientes: somente administrador.
 router.get('/', authorize('ADMIN'), validate({ query: listClientsQuerySchema }), controller.list);
+router.get('/summary', authorize('ADMIN'), validate({ query: clientSummaryQuerySchema }), controller.summary);
 router.post('/', authorize('ADMIN'), validate({ body: createClientSchema }), controller.create);
 router.get('/:id', authorize('ADMIN'), validate({ params: idParamSchema }), controller.getById);
 router.patch('/:id', authorize('ADMIN'), validate({ params: idParamSchema, body: updateClientSchema }), controller.update);

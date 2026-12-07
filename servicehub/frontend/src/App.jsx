@@ -1,27 +1,64 @@
-import { useEffect, useState } from 'react';
-import { api } from './services/api.js';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import ProtectedRoute from './components/ProtectedRoute.jsx';
+import AppLayout from './components/AppLayout.jsx';
+import Login from './pages/Login.jsx';
+import Register from './pages/Register.jsx';
+import Home from './pages/Home.jsx';
+import Agenda from './pages/Agenda.jsx';
+import Appointments from './pages/Appointments.jsx';
+import NewAppointment from './pages/NewAppointment.jsx';
+import Clients from './pages/Clients.jsx';
+import Professionals from './pages/Professionals.jsx';
+import ProfessionalDetail from './pages/ProfessionalDetail.jsx';
+import MySchedule from './pages/MySchedule.jsx';
+import Services from './pages/Services.jsx';
+import Finance from './pages/Finance.jsx';
+import MyPayments from './pages/MyPayments.jsx';
+import Reports from './pages/Reports.jsx';
+import Notifications from './pages/Notifications.jsx';
+import Audit from './pages/Audit.jsx';
+import Account from './pages/Account.jsx';
 
-// Tela provisória da Etapa 2: só prova que front, API e banco se comunicam.
 export default function App() {
-  const [status, setStatus] = useState({ loading: true });
-
-  useEffect(() => {
-    api
-      .get('/health/db')
-      .then((res) => setStatus({ loading: false, ok: true, data: res.data }))
-      .catch(() => setStatus({ loading: false, ok: false }));
-  }, []);
-
   return (
-    <main className="container">
-      <h1>ServiceHub</h1>
-      {status.loading && <p>Verificando conexão...</p>}
-      {!status.loading && status.ok && (
-        <p className="ok">API e banco de dados conectados.</p>
-      )}
-      {!status.loading && !status.ok && (
-        <p className="erro">Não foi possível conectar à API ou ao banco.</p>
-      )}
-    </main>
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/cadastro" element={<Register />} />
+
+      {/* Tudo abaixo exige login */}
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout />}>
+          <Route index element={<Home />} />
+          <Route path="agenda" element={<Agenda />} />
+          <Route path="agendamentos" element={<Appointments />} />
+          <Route path="conta" element={<Account />} />
+          <Route path="notificacoes" element={<Notifications />} />
+          <Route path="servicos" element={<Services />} />
+
+          <Route element={<ProtectedRoute roles={['ADMIN', 'CLIENT']} />}>
+            <Route path="agendamentos/novo" element={<NewAppointment />} />
+            <Route path="profissionais" element={<Professionals />} />
+          </Route>
+
+          <Route element={<ProtectedRoute roles={['ADMIN']} />}>
+            <Route path="clientes" element={<Clients />} />
+            <Route path="profissionais/:id" element={<ProfessionalDetail />} />
+            <Route path="financeiro" element={<Finance />} />
+            <Route path="relatorios" element={<Reports />} />
+            <Route path="auditoria" element={<Audit />} />
+          </Route>
+
+          <Route element={<ProtectedRoute roles={['PROFESSIONAL']} />}>
+            <Route path="meus-horarios" element={<MySchedule />} />
+          </Route>
+
+          <Route element={<ProtectedRoute roles={['CLIENT']} />}>
+            <Route path="pagamentos" element={<MyPayments />} />
+          </Route>
+        </Route>
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }

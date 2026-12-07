@@ -34,7 +34,7 @@ const publicView = (p) => ({ id: p.id, name: p.user.name, specialty: p.specialty
 
 const isAdmin = (actor) => actor.role === 'ADMIN';
 
-export async function list(actor, { page, pageSize, search, active }) {
+export async function list(actor, { page, pageSize, search, active, specialty }) {
   const where = { companyId: actor.companyId };
 
   if (isAdmin(actor)) {
@@ -43,6 +43,8 @@ export async function list(actor, { page, pageSize, search, active }) {
     // Quem não é administrador só enxerga profissionais ativos.
     where.active = true;
   }
+
+  if (specialty) where.specialty = { equals: specialty, mode: 'insensitive' };
 
   if (search) {
     where.OR = [
@@ -64,6 +66,14 @@ export async function list(actor, { page, pageSize, search, active }) {
     }),
   ]);
   return { data: rows.map(isAdmin(actor) ? adminView : publicView), page, pageSize, total };
+}
+
+// Especialidades cadastradas (para o filtro da tela). Quem não é administrador só vê as de profissionais ativos.
+export async function listSpecialties(actor) {
+  const where = { companyId: actor.companyId, specialty: { not: null } };
+  if (!isAdmin(actor)) where.active = true;
+  const rows = await prisma.professional.groupBy({ by: ['specialty'], where, orderBy: { specialty: 'asc' } });
+  return { data: rows.map((r) => r.specialty) };
 }
 
 export async function getById(actor, id) {

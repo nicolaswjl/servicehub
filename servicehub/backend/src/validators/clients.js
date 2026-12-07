@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoDateTime } from './schedule.js';
 import { emailSchema, nameSchema } from './auth.js';
 
 const phoneSchema = z
@@ -40,4 +41,10 @@ export const listClientsQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(100).optional(),
   active: z.enum(['true', 'false']).optional(),
+  hasAppointments: z.enum(['true', 'false']).optional(), // true = já tem agendamento; false = nunca teve
 });
+
+// Indicadores do topo da tela de clientes (período opcional; padrão: últimos 30 dias).
+export const clientSummaryQuerySchema = z
+  .object({ from: isoDateTime.optional(), to: isoDateTime.optional() })
+  .refine((q) => !q.from || !q.to || q.from < q.to, { message: '"from" deve ser anterior a "to"', path: ['to'] });
